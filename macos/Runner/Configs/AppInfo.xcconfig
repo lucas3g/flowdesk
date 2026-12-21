@@ -12,3 +12,14 @@ PRODUCT_BUNDLE_IDENTIFIER = com.flowdesk.flowdesk
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 com.flowdesk. All rights reserved.
+
+// Assinatura com identidade fixa: o macOS atrela as permissões (Acessibilidade
+// e Gravação de Tela) ao requisito de assinatura do app. Com assinatura ad-hoc
+// ele muda a cada build e as permissões se perdem a cada versão instalada.
+DEVELOPMENT_TEAM = SB4F7PZ9W6
+CODE_SIGN_IDENTITY = Apple Development
+// Requisito baseado na equipe, para sobreviver à renovação do certificado.
+OTHER_CODE_SIGN_FLAGS = -r $(SRCROOT)/Runner/Configs/CodeSign.requirements
+// Sem as dylibs auxiliares de Preview do Debug: elas receberiam o requisito
+// acima com o identificador do app e invalidariam a assinatura.
+ENABLE_DEBUG_DYLIB = NO
