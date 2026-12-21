@@ -9,6 +9,84 @@ private func _SnapAXUIElementGetWindow(
   _ identifier: UnsafeMutablePointer<CGWindowID>
 ) -> AXError
 
+/// Descobre qual janela está sendo arrastada comparando as posições do
+/// WindowServer (CGWindowList) desde o mouseDown.
+///
+/// Não depende da árvore de acessibilidade do app arrastado (o hit-test pode
+/// falhar em apps que a montam sob demanda) e reconhece janelas criadas
+/// durante o arrasto, como uma aba destacada do navegador.
+struct DraggedWindowTracker {
+  struct Window {
+    let id: CGWindowID
+    let pid: pid_t
+    let layer: Int
+    let bounds: CGRect
+  }
+
+  /// Deslocamento mínimo para considerar que a janela está se movendo.
+  private let moveThreshold: CGFloat = 4
+
+  /// Janelas sob o cursor no mouseDown, da frente para o fundo.
+  private let pressed: [Window]
+  private let pressedPids: Set<pid_t>
+  private let initialIds: Set<CGWindowID>
+  /// Posição em que cada janela criada durante o arrasto foi vista primeiro.
+  private var newWindowOrigins: [CGWindowID: CGPoint] = [:]
+
+  init(windows: [Window], at point: CGPoint) {
+    pressed = windows.filter { $0.bounds.contains(point) }
+    pressedPids = Set(pressed.map(\.pid))
+    initialIds = Set(windows.map(\.id))
+  }
+
+  /// Janela que se moveu desde o mouseDown, ou nil se nenhuma se moveu
+  /// (seleção de texto, arrasto de conteúdo etc.).
+  mutating func movedWindow(in windows: [Window], at point: CGPoint) -> Window? {
+    for start in pressed {
+      if let current = windows.first(where: { $0.id == start.id }),
+        hasMoved(from: start.bounds.origin, to: current.bounds.origin) {
+        return current
+      }
+    }
+
+    for window in windows
+    where window.layer == 0 && !initialIds.contains(window.id)
+      && pressedPids.contains(window.pid) && window.bounds.contains(point) {
+      if let origin = newWindowOrigins[window.id] {
+        if hasMoved(from: origin, to: window.bounds.origin) { return window }
+      } else {
+        newWindowOrigins[window.id] = window.bounds.origin
+      }
+    }
+    return nil
+  }
+
+  private func hasMoved(from start: CGPoint, to current: CGPoint) -> Bool {
+    abs(current.x - start.x) > moveThreshold
+      || abs(current.y - start.y) > moveThreshold
+  }
+
+  /// Janelas visíveis de outros apps, da frente para o fundo.
+  static func onScreenWindows() -> [Window] {
+    let info =
+      CGWindowListCopyWindowInfo(
+        [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+      as? [[String: Any]] ?? []
+    let ownPid = ProcessInfo.processInfo.processIdentifier
+
+    return info.compactMap { entry in
+      guard let id = entry[kCGWindowNumber as String] as? CGWindowID,
+        let pid = entry[kCGWindowOwnerPID as String] as? pid_t,
+        pid != ownPid,
+        let layer = entry[kCGWindowLayer as String] as? Int,
+        let rawBounds = entry[kCGWindowBounds as String] as? NSDictionary,
+        let bounds = CGRect(dictionaryRepresentation: rawBounds)
+      else { return nil }
+      return Window(id: id, pid: pid, layer: layer, bounds: bounds)
+    }
+  }
+}
+
 /// Encaixe magnético: ao arrastar uma janela de outro app até uma borda ou
 /// canto do monitor, mostra um overlay sugerindo a região (metade, quarto ou
 /// tela cheia) e aplica o frame via Accessibility ao soltar o mouse.
@@ -34,12 +112,15 @@ final class SnapManager {
   private var excludedApps: [(bundleId: String, windowId: Int)] = []
 
   // Estado do arrasto em andamento.
+  private var tracker: DraggedWindowTracker?
+  private var lastTrackerCheck: TimeInterval = 0
+  /// Janela em movimento; nil enquanto nenhum movimento foi confirmado.
   private var draggedWindow: AXUIElement?
-  private var dragStartOrigin: CGPoint?
-  private var windowIsMoving = false
   /// Região sugerida (coordenadas Cocoa, origem inferior esquerda).
   private var suggestedRegion: NSRect?
 
+  /// Intervalo mínimo entre consultas ao WindowServer durante um arrasto.
+  private let trackerInterval: TimeInterval = 0.03
   /// Distância máxima do cursor à borda física para ativar uma sugestão.
   private let edgeThreshold: CGFloat = 10
   /// Extensão da zona de canto ao longo da borda (gera quartos de tela).
@@ -147,55 +228,60 @@ final class SnapManager {
 
   // MARK: - Ciclo do arrasto
 
-  /// mouseDown: captura a janela sob o cursor e sua posição inicial.
+  /// mouseDown: registra as janelas visíveis e suas posições iniciais.
   private func beginTracking() {
     resetDragState()
-
-    let cgPoint = cgLocation(of: NSEvent.mouseLocation)
-    guard let window = axWindow(atCG: cgPoint) else { return }
-
-    var pid: pid_t = 0
-    guard AXUIElementGetPid(window, &pid) == .success,
-      pid != ProcessInfo.processInfo.processIdentifier
-    else { return }
-
-    // Apps/instâncias excluídos arrastam livres: nenhum overlay ou encaixe.
-    if let bundleId = NSRunningApplication(processIdentifier: pid)?
-      .bundleIdentifier,
-      isExcluded(bundleId: bundleId, window: window) {
-      return
-    }
-
-    draggedWindow = window
-    dragStartOrigin = axPosition(of: window)
+    tracker = DraggedWindowTracker(
+      windows: DraggedWindowTracker.onScreenWindows(),
+      at: cgLocation(of: NSEvent.mouseLocation)
+    )
   }
 
   /// A janela está excluída quando há uma entrada do app com windowId 0
   /// (app inteiro) ou com o CGWindowID exato desta janela.
-  private func isExcluded(bundleId: String, window: AXUIElement) -> Bool {
-    let entries = excludedApps.filter { $0.bundleId == bundleId }
-    if entries.isEmpty { return false }
-    if entries.contains(where: { $0.windowId == 0 }) { return true }
-
-    var windowId: CGWindowID = 0
-    guard _SnapAXUIElementGetWindow(window, &windowId) == .success,
-      windowId != 0
+  private func isExcluded(_ window: DraggedWindowTracker.Window) -> Bool {
+    guard
+      let bundleId = NSRunningApplication(processIdentifier: window.pid)?
+        .bundleIdentifier
     else { return false }
-    return entries.contains { $0.windowId == Int(windowId) }
+    return excludedApps.contains {
+      $0.bundleId == bundleId
+        && ($0.windowId == 0 || $0.windowId == Int(window.id))
+    }
   }
 
-  /// mouseDragged: confirma que a janela está de fato se movendo (e não é
-  /// um arrasto de conteúdo/seleção) e atualiza a sugestão de região.
-  private func updateTracking() {
-    guard let window = draggedWindow else { return }
-
-    if !windowIsMoving {
-      guard let start = dragStartOrigin,
-        let current = axPosition(of: window),
-        abs(current.x - start.x) > 4 || abs(current.y - start.y) > 4
-      else { return }
-      windowIsMoving = true
+  /// Confirma qual janela está de fato se movendo (e não um arrasto de
+  /// conteúdo/seleção) e a guarda em `draggedWindow`.
+  private func detectDraggedWindow() {
+    let now = ProcessInfo.processInfo.systemUptime
+    guard tracker != nil, now - lastTrackerCheck >= trackerInterval else {
+      return
     }
+    lastTrackerCheck = now
+
+    let point = cgLocation(of: NSEvent.mouseLocation)
+    guard
+      let moved = tracker?.movedWindow(
+        in: DraggedWindowTracker.onScreenWindows(), at: point)
+    else { return }
+
+    // Apps/instâncias excluídos arrastam livres: nenhum overlay ou encaixe.
+    if isExcluded(moved) {
+      tracker = nil
+      return
+    }
+
+    // Sem elemento AX (app ocupado): tenta de novo no próximo evento.
+    draggedWindow =
+      axWindow(pid: moved.pid, windowId: moved.id)
+      ?? axWindow(atCG: point, pid: moved.pid)
+  }
+
+  /// mouseDragged: identifica a janela em movimento e atualiza a sugestão
+  /// de região.
+  private func updateTracking() {
+    if draggedWindow == nil { detectDraggedWindow() }
+    guard draggedWindow != nil else { return }
 
     let mouse = NSEvent.mouseLocation
 
@@ -230,17 +316,16 @@ final class SnapManager {
 
   /// mouseUp: aplica a região sugerida, se houver.
   private func endTracking() {
-    if let window = draggedWindow, let region = suggestedRegion,
-      windowIsMoving {
+    if let window = draggedWindow, let region = suggestedRegion {
       apply(cocoaFrame: region, to: window)
     }
     resetDragState()
   }
 
   private func resetDragState() {
+    tracker = nil
+    lastTrackerCheck = 0
     draggedWindow = nil
-    dragStartOrigin = nil
-    windowIsMoving = false
     hideSuggestion()
     hideZones()
   }
@@ -461,14 +546,40 @@ final class SnapManager {
 
   // MARK: - Utilitários AX
 
-  /// Janela AX sob o ponto (coordenadas CG), via hit-test do sistema.
-  private func axWindow(atCG point: CGPoint) -> AXUIElement? {
+  /// Janela AX do app com o CGWindowID informado.
+  private func axWindow(pid: pid_t, windowId: CGWindowID) -> AXUIElement? {
+    let app = AXUIElementCreateApplication(pid)
+    // Evita travar o arrasto quando o app demora a responder.
+    AXUIElementSetMessagingTimeout(app, 0.5)
+
+    var value: CFTypeRef?
+    guard
+      AXUIElementCopyAttributeValue(
+        app, kAXWindowsAttribute as CFString, &value) == .success,
+      let windows = value as? [AXUIElement]
+    else { return nil }
+
+    return windows.first { window in
+      var id: CGWindowID = 0
+      return _SnapAXUIElementGetWindow(window, &id) == .success
+        && id == windowId
+    }
+  }
+
+  /// Janela AX do app `pid` sob o ponto (coordenadas CG), via hit-test do
+  /// sistema. Fallback para janelas que o app não lista em kAXWindows.
+  private func axWindow(atCG point: CGPoint, pid: pid_t) -> AXUIElement? {
     let systemWide = AXUIElementCreateSystemWide()
     var elementRef: AXUIElement?
     guard
       AXUIElementCopyElementAtPosition(
         systemWide, Float(point.x), Float(point.y), &elementRef) == .success,
       var element = elementRef
+    else { return nil }
+
+    var elementPid: pid_t = 0
+    guard AXUIElementGetPid(element, &elementPid) == .success,
+      elementPid == pid
     else { return nil }
 
     // Sobe na hierarquia até encontrar o elemento com papel de janela.
@@ -496,10 +607,6 @@ final class SnapManager {
       return (window as! AXUIElement)  // swiftlint:disable:this force_cast
     }
     return nil
-  }
-
-  private func axPosition(of window: AXUIElement) -> CGPoint? {
-    axFrame(of: window)?.origin
   }
 
   private func axFrame(of window: AXUIElement) -> CGRect? {
