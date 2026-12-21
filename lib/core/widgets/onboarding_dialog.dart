@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../features/settings/presentation/cubits/settings_cubit.dart';
 import '../di/injection.dart';

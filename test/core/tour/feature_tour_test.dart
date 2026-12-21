@@ -2,7 +2,7 @@ import 'package:flowdesk/core/di/injection.dart';
 import 'package:flowdesk/core/routing/navigation_cubit.dart';
 import 'package:flowdesk/core/theme/app_theme.dart';
 import 'package:flowdesk/core/tour/feature_tour.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/test_fonts.dart';

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../features/layouts/presentation/cubits/layouts_cubit.dart';
 import '../../features/workspaces/presentation/cubits/workspaces_cubit.dart';

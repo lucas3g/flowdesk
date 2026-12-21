@@ -57,7 +57,7 @@ import 'package:flowdesk/features/workspaces/domain/usecases/delete_workspace.da
 import 'package:flowdesk/features/workspaces/domain/usecases/get_workspaces.dart';
 import 'package:flowdesk/features/workspaces/domain/usecases/save_workspace.dart';
 import 'package:flowdesk/features/workspaces/presentation/cubits/workspaces_cubit.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fpdart/fpdart.dart';
 import 'package:mocktail/mocktail.dart';

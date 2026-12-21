@@ -12,7 +12,7 @@ import 'package:flowdesk/features/layouts/presentation/pages/layouts_page.dart';
 import 'package:flowdesk/features/monitors/domain/entities/monitor.dart';
 import 'package:flowdesk/features/monitors/presentation/cubits/monitors_cubit.dart';
 import 'package:flowdesk/features/monitors/presentation/cubits/monitors_state.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 

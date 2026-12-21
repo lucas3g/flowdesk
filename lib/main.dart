@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -75,6 +75,9 @@ class FlowDeskApp extends StatelessWidget {
       buildWhen: (previous, current) => previous.themeMode != current.themeMode,
       builder: (context, state) {
         return MaterialApp(
+          // Ponte temporária para pacotes que ainda usam package:flutter/material.dart.
+          // ignore: deprecated_member_use
+          builder: (context, child) => MaterialUiCompatibilityBridge(child: child!),
           title: AppConstants.appName,
           debugShowCheckedModeBanner: false,
           theme: AppTheme.light,

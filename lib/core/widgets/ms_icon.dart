@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Ícone da fonte variável Material Symbols Rounded, renderizado por ligadura
 /// (o [name] é o nome do glifo, ex.: `space_dashboard`).
