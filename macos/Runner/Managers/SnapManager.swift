@@ -1,5 +1,6 @@
 import Cocoa
 import FlutterMacOS
+import os
 
 /// Mesma API privada usada pelo WindowManager para obter o CGWindowID
 /// de um AXUIElement.
@@ -96,7 +97,13 @@ struct DraggedWindowTracker {
 final class SnapManager {
   private let accessibility = AccessibilityManager()
 
+  /// Diagnóstico do encaixe:
+  /// `log stream --predicate 'subsystem == "com.flowdesk.flowdesk"'`.
+  private let log = OSLog(subsystem: "com.flowdesk.flowdesk", category: "snap")
+
   private var monitors: [Any] = []
+  /// Aguarda a permissão de Acessibilidade para ligar os monitores.
+  private var trustTimer: Timer?
   private var overlay: SnapOverlayWindow?
 
   // Modos ativos: bordas (magnético) e/ou regiões do layout aplicado.
@@ -204,7 +211,14 @@ final class SnapManager {
   // MARK: - Ativação
 
   private func enable() {
-    guard monitors.isEmpty, accessibility.isTrusted() else { return }
+    guard monitors.isEmpty else { return }
+    guard accessibility.isTrusted() else {
+      waitForTrust()
+      return
+    }
+    trustTimer?.invalidate()
+    trustTimer = nil
+    os_log("Encaixe ativado", log: log)
 
     monitors.append(
       NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) {
@@ -220,7 +234,19 @@ final class SnapManager {
       } as Any)
   }
 
+  /// O macOS não avisa quando o usuário concede a Acessibilidade: tenta de
+  /// novo periodicamente até conseguir, sem exigir reabrir o app.
+  private func waitForTrust() {
+    guard trustTimer == nil else { return }
+    os_log("Encaixe aguardando a permissão de Acessibilidade", log: log)
+    trustTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) {
+      [weak self] _ in self?.enable()
+    }
+  }
+
   private func disable() {
+    trustTimer?.invalidate()
+    trustTimer = nil
     monitors.forEach { NSEvent.removeMonitor($0) }
     monitors.removeAll()
     resetDragState()
@@ -267,6 +293,7 @@ final class SnapManager {
 
     // Apps/instâncias excluídos arrastam livres: nenhum overlay ou encaixe.
     if isExcluded(moved) {
+      os_log("Janela %u ignorada: app excluído", log: log, moved.id)
       tracker = nil
       return
     }
@@ -275,6 +302,10 @@ final class SnapManager {
     draggedWindow =
       axWindow(pid: moved.pid, windowId: moved.id)
       ?? axWindow(atCG: point, pid: moved.pid)
+    os_log(
+      "Janela %u (pid %d) em movimento, AX: %{public}@, regiões: %d", log: log,
+      moved.id, moved.pid, draggedWindow == nil ? "não encontrada" : "ok",
+      layoutSnapEnabled ? layoutRegions.count : 0)
   }
 
   /// mouseDragged: identifica a janela em movimento e atualiza a sugestão
