@@ -6,7 +6,7 @@ Alvo principal é macOS (funcionalidade nativa em Swift em `macos/Runner/`); há
 Recursos premium licenciados via Paddle + API de licenças própria (Cloudflare Worker em `backend/paddle-licenses/`). Convenções detalhadas: `CLAUDE.md`.
 
 ## Stack e versões
-- Flutter 3.47.2 via FVM (`.fvmrc`); Dart SDK `^3.11.1` (pubspec.yaml); versão do app 1.0.0+1
+- Flutter 3.50.2 via FVM (`.fvmrc`); Dart SDK `^3.11.1` (pubspec.yaml); versão do app 1.0.1+2
 - Dependências com pin exato no pubspec.yaml
 - Estado: flutter_bloc 9.1.1 (Cubits); bloc_test 10.0.0 + mocktail 1.0.5 nos testes
 - DI: get_it 9.2.1 + injectable 3.0.0 (injectable_generator 3.1.3, build_runner 2.16.1)
